@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from walseg.store.repos import QuarantineRepo, SegmentRepo, VolumeRepo
+from walseg.store.repos import CompressLieRepo, QuarantineRepo, SegmentRepo, VolumeRepo
 from walseg.store.sqlite_store import SqliteStore
 
 
@@ -16,6 +16,7 @@ def volume_dashboard(store: SqliteStore, vol_key: str) -> dict[str, Any] | None:
     volume_id = int(vol["id"])
     segments = SegmentRepo(store).list_for_volume(volume_id)
     quarantine = QuarantineRepo(store).list_for_volume(volume_id)
+    compress_lie_rejects = CompressLieRepo(store).count_for_volume(volume_id)
     formal_pages = sum(int(s.get("page_count") or 0) for s in segments if s.get("formal_status") == "formal")
     mixed_pages = sum(int(s.get("page_count") or 0) for s in segments if s.get("formal_status") == "mixed")
     used = int(vol["used_pages"])
@@ -31,6 +32,8 @@ def volume_dashboard(store: SqliteStore, vol_key: str) -> dict[str, Any] | None:
         "formal_page_estimate": formal_pages,
         "mixed_page_estimate": mixed_pages,
         "quarantine_rows": len(quarantine),
+        "compress_lie_rejects": compress_lie_rejects,
+        "compress_lie_rule": "jia_stateless_reject",
         "status": vol["status"],
         "note": vol["note"],
     }

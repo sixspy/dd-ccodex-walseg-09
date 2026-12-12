@@ -28,16 +28,21 @@ def discover_faults() -> list[dict]:
     rows: list[dict] = []
     for page_type, slug in sorted(PAGE_FAULT_TABLE.items()):
         module = import_module(f"walseg.slotbook.faults.{slug}")
-        rows.append(
-            {
-                "cut_id": int(module.CUT_ID),
-                "page_type": int(module.PAGE_TYPE),
-                "slug": str(module.SLUG),
-                "title": str(module.TITLE),
-                "symptom": str(module.SYMPTOM),
-                "h3_axis": str(module.H3_AXIS),
-                "wired": bool(module.wired()),
-            }
-        )
+        row = {
+            "cut_id": int(module.CUT_ID),
+            "page_type": int(module.PAGE_TYPE),
+            "slug": str(module.SLUG),
+            "title": str(module.TITLE),
+            "symptom": str(module.SYMPTOM),
+            "h3_axis": str(module.H3_AXIS),
+            "wired": bool(module.wired()),
+        }
+        rule_path = getattr(module, "RULE_PATH", None)
+        if rule_path:
+            row["rule_path"] = str(rule_path)
+        canonical_sample = getattr(module, "CANONICAL_SAMPLE", None)
+        if canonical_sample:
+            row["canonical_sample"] = str(canonical_sample)
+        rows.append(row)
     rows.sort(key=lambda item: item['cut_id'])
     return rows

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from fastapi import Depends, FastAPI, File, Form, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,7 +15,7 @@ from walseg.ingest.validators import validate_byte_length, validate_quota, valid
 from walseg.journal.replay import ReplayPlanner, format_journal_row
 from walseg.settings import SESSION_COOKIE, repo_root
 from walseg.slotbook.registry import discover_faults
-from walseg.store.repos import IngestRepo, QuarantineRepo, SegmentRepo, VolumeRepo
+from walseg.store.repos import CompressLieRepo, IngestRepo, QuarantineRepo, SegmentRepo, VolumeRepo
 from walseg.store.volume_stats import all_volume_cards, volume_dashboard
 from walseg.api.help_text import help_bundle
 from walseg.wal.record_lexicon import export_flat, lexicon_stats
@@ -104,7 +105,16 @@ def create_app() -> FastAPI:
         ok_name, name_or_msg = validate_source_name(source_name)
         if not ok_name:
             return {"ok": False, "message": name_or_msg}
-        outcome = IngestPipeline(store).run(int(profile["id"]), vol_key, name_or_msg, raw, strict_crc=strict_crc)
+        # 管线含同步 SQLite 记账与压缩探测，放到线程池执行，避免并发投喂时
+        # 阻塞事件循环（压测下健康检查与其他请求仍可及时响应）。
+        outcome = await run_in_threadpool(
+            IngestPipeline(store).run,
+            int(profile["id"]),
+            vol_key,
+            name_or_msg,
+            raw,
+            strict_crc=strict_crc,
+        )
         return {"ok": True, "outcome": asdict(outcome)}
 
     @app.get("/api/ingest/jobs/{job_key}")
@@ -118,7 +128,13 @@ def create_app() -> FastAPI:
     async def decode_preview(file: UploadFile = File(...), profile: dict = Depends(require_operator)):
         raw = await file.read()
         rows = scan_segment_bytes(raw, strict_crc=True)
-        return {"ok": True, "pages": scan_to_api(rows)}
+        return {"ok": True, "pages": scan_to_api(rows, raw=raw)}
+
+    @app.get("/api/compress-lie/stats")
+    def compress_lie_stats(profile: dict = Depends(require_operator)):
+        """walseg-09 路径甲：压缩标志失实拒译计数（明文对照计数面）。"""
+
+        return {"ok": True, "rule_path": "jia_stateless_reject", "stats": CompressLieRepo(get_store()).stats()}
 
     @app.get("/api/slotbook/faults")
     def slotbook_faults(profile: dict = Depends(require_operator)):

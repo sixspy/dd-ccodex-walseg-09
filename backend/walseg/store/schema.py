@@ -89,4 +89,15 @@ CREATE TABLE IF NOT EXISTS quarantine_rows (
     created_at TEXT NOT NULL,
     FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
 );
+
+-- walseg-09 路径甲：压缩标志撒谎页当场无状态拒收，不留原始载荷副本，
+-- 仅按卷累计「标志失实拒译数」。这是明文对照计数面的唯一持久口径。
+CREATE TABLE IF NOT EXISTS compress_lie_counters (
+    volume_id INTEGER PRIMARY KEY,
+    reject_count INTEGER NOT NULL DEFAULT 0,
+    last_job_key TEXT NOT NULL DEFAULT '',
+    last_page_index INTEGER NOT NULL DEFAULT -1,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(volume_id) REFERENCES segment_volumes(id)
+);
 """

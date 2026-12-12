@@ -16,7 +16,8 @@ from walseg.wal.constants import (
     RECORD_TYPE_NAMES,
 )
 from walseg.wal.crc import verify_page_crc
-from walseg.wal.tlv import TlvError, iter_records
+from walseg.wal.compression import CODE_COMPRESS_LIE, CODE_COMPRESS_TRUTH_OK, probe_compression
+from walseg.wal.tlv import TlvError, iter_records, iter_records_blob
 from walseg.wal.type_catalog import hint_for_page, hint_for_record, validate_payload_shape
 
 
@@ -76,23 +77,41 @@ def inspect_crc(page: bytes) -> list[InspectFinding]:
     return [InspectFinding("ok", "CRC_OK", "页级 CRC 通过")]
 
 
-def inspect_tlv_region(page: bytes) -> list[InspectFinding]:
+def inspect_tlv_region(page: bytes, blob: bytes | None = None) -> list[InspectFinding]:
     findings: list[InspectFinding] = []
-    try:
-        records = iter_records(page)
-    except TlvError as exc:
-        findings.append(InspectFinding("error", exc.code, exc.message))
-        return findings
-    hole_scan = _scan_payload_holes(page, HEADER_SIZE, FOOTER_CRC_OFFSET)
-    for hole_start, hole_len in hole_scan:
-        if hole_len > 0:
-            findings.append(
-                InspectFinding(
-                    "error",
-                    "PAYLOAD_HOLE",
-                    f"偏移 {hole_start} 起出现 {hole_len} 字节未声明空洞",
+    if blob is not None:
+        # 真压缩页：对解压后的连续 TLV 字节做同口径检查。
+        try:
+            records = iter_records_blob(blob)
+        except TlvError as exc:
+            findings.append(InspectFinding("error", exc.code, exc.message))
+            return findings
+        hole_scan = _scan_payload_holes(blob, 0, len(blob))
+        for hole_start, hole_len in hole_scan:
+            if hole_len > 0:
+                findings.append(
+                    InspectFinding(
+                        "error",
+                        "PAYLOAD_HOLE",
+                        f"解压 TLV 偏移 {hole_start} 起出现 {hole_len} 字节未声明空洞",
+                    )
                 )
-            )
+    else:
+        try:
+            records = iter_records(page)
+        except TlvError as exc:
+            findings.append(InspectFinding("error", exc.code, exc.message))
+            return findings
+        hole_scan = _scan_payload_holes(page, HEADER_SIZE, FOOTER_CRC_OFFSET)
+        for hole_start, hole_len in hole_scan:
+            if hole_len > 0:
+                findings.append(
+                    InspectFinding(
+                        "error",
+                        "PAYLOAD_HOLE",
+                        f"偏移 {hole_start} 起出现 {hole_len} 字节未声明空洞",
+                    )
+                )
     for rec in records:
         name = RECORD_TYPE_NAMES.get(rec.rtype, "unregistered")
         if name == "unregistered":
@@ -144,8 +163,41 @@ def full_inspect(page: bytes) -> dict:
     _ptype, _flags, epoch, lsn, hdr_findings = inspect_header_fields(page)
     findings.extend(hdr_findings)
     findings.extend(inspect_crc(page))
-    findings.extend(inspect_tlv_region(page))
+    probe = probe_compression(page)
+    findings.extend(compression_findings(probe))
+    if probe.flag_set and probe.truthful and probe.tlv_bytes is not None:
+        findings.extend(inspect_tlv_region(page, blob=probe.tlv_bytes))
+    else:
+        findings.extend(inspect_tlv_region(page))
     return _pack_report(findings, epoch=epoch, lsn=lsn)
+
+
+def compression_findings(probe) -> list[InspectFinding]:
+    """根据已算好的压缩核验结果生成诊断项。"""
+
+    if not probe.flag_set:
+        return []
+    if not probe.truthful:
+        return [
+            InspectFinding(
+                "error",
+                CODE_COMPRESS_LIE,
+                f"{probe.message}；路径甲当场拒收、不留载荷副本，须源端修正压缩位后重传",
+            )
+        ]
+    return [
+        InspectFinding(
+            "ok",
+            CODE_COMPRESS_TRUTH_OK,
+            f"压缩标志真实有效（{probe.encoding}），解压后通过 TLV 全量校验",
+        )
+    ]
+
+
+def inspect_compression_truth(page: bytes) -> list[InspectFinding]:
+    """压缩标志校验面：标志声称与载荷实情必须一致（walseg-09）。"""
+
+    return compression_findings(probe_compression(page))
 
 
 def _pack_report(findings: list[InspectFinding], epoch: int | None = None, lsn: int | None = None) -> dict:
@@ -206,6 +258,16 @@ _DIAG_PHRASES: dict[str, list[str]] = {
         "段卷 used_pages 不得超过 quota",
         "超限须硬拒或转入超限廊",
         "看板绿灯须与配额同账",
+    ],
+    "COMPRESS_LIE": [
+        "压缩位置位但载荷是明文，即为压缩标志撒谎",
+        "撒谎页禁止走解压流程升格正式段卷",
+        "路径甲当场无状态拒收，只记标志失实拒译数",
+        "不留原始载荷副本，源端清除压缩位后重传",
+    ],
+    "COMPRESS_TRUTH_OK": [
+        "压缩标志与 zlib 载荷一致且解压 TLV 校验通过",
+        "真压缩页解压后按明文 TLV 正常入账",
     ],
 }
 

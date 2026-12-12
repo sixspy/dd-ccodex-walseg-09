@@ -105,3 +105,16 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #2a3545; }
 .theme-line-37 { border-left: 3px solid hsl(851, 55%, 55%); padding-left: 8px; }
 .theme-line-38 { border-left: 3px solid hsl(874, 55%, 55%); padding-left: 8px; }
 .theme-line-39 { border-left: 3px solid hsl(897, 55%, 55%); padding-left: 8px; }
+
+/* walseg-09 压缩标志撒谎 · 路径甲对账提示 */
+.lie-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger, #e06c75);
+  border-left: 4px solid var(--danger, #e06c75);
+  border-radius: 8px;
+  background: rgba(224, 108, 117, 0.08);
+}
+.counter-line { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.04); }
+.counter-zero { color: var(--ok, #98c379); font-weight: 700; }
+.counter-lie { color: var(--danger, #e06c75); font-weight: 700; }
